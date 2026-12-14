@@ -1,0 +1,25 @@
+{
+  "name": "design-conductor",
+  "owner": {
+    "name": "Egecan Aktan",
+    "url": "https://github.com/Egecan33"
+  },
+  "metadata": {
+    "description": "One router over three design packs (emilkowalski/skills, impeccable, taste-skill): fixed rulings where they disagree, plus skills for game HUDs, charts and design tokens.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "design-conductor",
+      "description": "Routes design work to the right upstream pack, settles their conflicts with numbered rulings, and covers game HUDs, charts and design tokens.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/design-conductor",
+        "./skills/game-hud-design",
+        "./skills/chart-design",
+        "./skills/design-token-bridge"
+      ]
+    }
+  ]
+}
