@@ -110,6 +110,10 @@ surface: product → owner: impeccable, motion through Emil `gestures`
 - The numbers in this README are checked by `scripts/validate_pack.py` in CI.
 - What was tested and how is in [`docs/VALIDATION.md`](docs/VALIDATION.md); design decisions are in [`docs/DESIGN.md`](docs/DESIGN.md).
 
+## Related
+
+[70-Token Skills](https://github.com/Egecan33/70-token-skills) keeps 30 more agent skills on disk behind one router that costs about 70 tokens of context.
+
 ## Credits
 
 All the craft knowledge routed here belongs to [Emil Kowalski](https://github.com/emilkowalski), [Paul Bakaus](https://github.com/pbakaus) and [Leonxlnx](https://github.com/Leonxlnx). Star their repositories; this one only conducts.
