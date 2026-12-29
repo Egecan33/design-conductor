@@ -4,10 +4,12 @@
 Usage:
   tokens_to_dtcg.py tokens.css [more.css] [-o tokens.json]
   tokens_to_dtcg.py tokens.css --contrast ink:ground --contrast muted:ground:4.5
+  tokens_to_dtcg.py tokens.css --theme dark -o tokens.dark.json
 
-Reads `--name: value` declarations in `:root`, `html` and `[data-theme=...]` blocks.
+Reads `--name: value` declarations in `:root` and `html` blocks, and in theme blocks:
+`[data-theme=NAME]`, `.dark`, `.light` and `@media (prefers-color-scheme: ...)`.
 A `--contrast fg:bg[:min]` pair names two custom properties (without the dashes);
-the default minimum is 4.5. Exit 1 if any pair is under its minimum.
+the default minimum is 4.5. Every theme is checked. Exit 1 if any pair is under its minimum.
 """
 from __future__ import annotations
 
@@ -19,7 +21,6 @@ import sys
 from pathlib import Path
 
 RE_COMMENT = re.compile(r"/\*.*?\*/", re.S)
-RE_BLOCK = re.compile(r"([^{}]+)\{([^{}]*)\}")
 RE_DECL = re.compile(r"(--[\w-]+)\s*:\s*([^;]+);?")
 RE_HEX = re.compile(r"^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$", re.I)
 RE_FUNC = re.compile(r"^(rgba?|hsla?|oklch)\(([^)]+)\)$", re.I)
@@ -28,19 +29,113 @@ RE_TIME = re.compile(r"^(-?\d*\.?\d+)(ms|s)$")
 RE_BEZIER = re.compile(r"^cubic-bezier\(([^)]+)\)$")
 RE_NUM = re.compile(r"^-?\d*\.?\d+$")
 RE_VAR = re.compile(r"^var\(\s*(--[\w-]+)\s*\)$")
-ROOT_SELECTOR = re.compile(r":root|^html\b|\[data-theme")
+RE_UNWRAP = re.compile(r":(?:where|is)\(([^()]*)\)")
+RE_NOT = re.compile(r":not\([^()]*\)")
+RE_THEME = re.compile(r"""\[data-theme\s*=\s*["']?([\w-]+)["']?\s*\]|\.(dark|light)(?![\w-])""")
+RE_ROOT = re.compile(r":root|\[data-theme\]|^html(?![\w-])")
+RE_SCHEME = re.compile(r"^@media\s+(?:screen\s+and\s+)?\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$", re.I)
+DEFAULT = "default"
 GENERIC_FAMILIES = {"serif", "sans-serif", "monospace", "system-ui", "ui-sans-serif", "ui-serif", "ui-monospace", "cursive"}
 
 
-def parse_css(text: str) -> dict[str, str]:
-    """Return custom properties from root-level blocks; the first definition of a name wins."""
-    tokens: dict[str, str] = {}
-    for selector, body in RE_BLOCK.findall(RE_COMMENT.sub("", text)):
-        if not ROOT_SELECTOR.search(selector.strip()):
+def _blocks(text: str):
+    """Yield (open preludes, declarations) for every run of declarations, following nested blocks."""
+    stack: list[str] = []
+    start = 0
+    for brace in re.finditer(r"[{}]", text):
+        segment, start = text[start:brace.start()], brace.end()
+        if brace.group() == "{":
+            declarations, _, prelude = segment.rpartition(";")
+            yield tuple(stack), declarations
+            stack.append(" ".join(prelude.split()))
+        else:
+            yield tuple(stack), segment
+            if stack:
+                stack.pop()
+
+
+def _scopes(stack: tuple[str, ...]) -> set[tuple[str, bool]]:
+    """Return (theme, conditional) for each root-level scope a block applies to."""
+    scheme, conditional = "", False
+    selectors: list[str] = []
+    for prelude in stack:
+        if prelude.startswith("@"):
+            m = RE_SCHEME.match(prelude)
+            if m:
+                scheme = f"@media {m.group(1).lower()}"
+            elif not prelude.startswith("@layer"):
+                conditional = True
             continue
-        for name, value in RE_DECL.findall(body):
-            tokens.setdefault(name, value.strip())
+        parts = [part.strip() for part in RE_UNWRAP.sub(r"\1", prelude).split(",")]
+        if selectors:  # native nesting: without `&` the inner selector is a descendant
+            parts = [p.replace("&", outer) if "&" in p else f"{outer} {p}" for outer in selectors for p in parts]
+        selectors = parts
+
+    scopes = set()
+    for selector in selectors:
+        selector = RE_NOT.sub("", selector)
+        names = [a or b for a, b in RE_THEME.findall(selector)]
+        rest = RE_THEME.sub("", selector)
+        if not names and not RE_ROOT.search(rest):
+            continue
+        rest = re.sub(r"^body(?![\w-])", "", RE_ROOT.sub("", rest))
+        if re.search(r"[\s>+~]", rest):
+            continue  # a component inside the root, not the root
+        theme = " ".join([*dict.fromkeys(names), *([scheme] if scheme else [])])
+        scopes.add((theme or DEFAULT, conditional or bool(rest)))
+    return scopes
+
+
+def parse_layers(texts: list[str]) -> dict[str, dict[str, str]]:
+    """Return the full token set of each theme: the default values with the theme's own on top.
+
+    Within a theme the later declaration wins, as in CSS. Values behind another condition
+    (a width query, `@supports`, an extra attribute) only fill names the theme does not have.
+    """
+    own: dict[str, dict[str, str]] = {DEFAULT: {}}
+    conditional: list[tuple[str, str, str]] = []
+    for text in texts:
+        for stack, body in _blocks(RE_COMMENT.sub("", text)):
+            declarations = RE_DECL.findall(body)
+            if not declarations:
+                continue
+            for theme, is_conditional in sorted(_scopes(stack)):
+                layer = own.setdefault(theme, {})
+                for name, value in declarations:
+                    if is_conditional:
+                        conditional.append((theme, name, value.strip()))
+                    else:
+                        layer[name] = value.strip()
+
+    layers = {}
+    for theme in own:
+        merged = dict(own[DEFAULT])
+        named, at, scheme = theme.partition("@media ")
+        if at:
+            merged.update(own.get(at + scheme, {}))
+            merged.update(own.get(named.strip(), {}))
+        merged.update(own[theme])
+        layers[theme] = merged
+    for theme, name, value in conditional:
+        layers[theme].setdefault(name, value)
+    for theme, name, value in conditional:
+        if theme == DEFAULT:
+            for layer in layers.values():
+                layer.setdefault(name, value)
+    return layers
+
+
+def flatten(layers: dict[str, dict[str, str]]) -> dict[str, str]:
+    """Return the default values, plus names that only a theme defines."""
+    tokens: dict[str, str] = {}
+    for layer in layers.values():
+        for name, value in layer.items():
+            tokens.setdefault(name, value)
     return tokens
+
+
+def parse_css(text: str) -> dict[str, str]:
+    return flatten(parse_layers([text]))
 
 
 def _channel(part: str, scale: float) -> float:
@@ -249,20 +344,49 @@ def check_pairs(pairs: list[str], tokens: dict[str, str]) -> tuple[list[dict], l
     return results, problems
 
 
+def check_themes(pairs: list[str], layers: dict[str, dict[str, str]]) -> tuple[list[dict], list[str]]:
+    """Check each pair in every theme. A problem that all themes share is reported once."""
+    results, problems = [], []
+    for pair in pairs:
+        names = ["--" + raw.lstrip("-") for raw in pair.split(":")[:2]]
+        themes = [
+            theme for theme, tokens in layers.items()
+            if theme != DEFAULT or any(name in tokens for name in names)
+        ] or [DEFAULT]  # colours that live only in the themes have no default to check
+        found = {theme: check_pairs([pair], layers[theme]) for theme in themes}
+        for theme, (rows, _) in found.items():
+            results += [{**row, "theme": theme} for row in rows]
+        for problem in dict.fromkeys(p for _, ps in found.values() for p in ps):
+            where = [theme for theme, (_, ps) in found.items() if problem in ps]
+            problems.append(problem if len(where) == len(themes) else f"{problem} [{', '.join(where)}]")
+    return results, problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("css", nargs="+", type=Path)
     ap.add_argument("-o", "--output", type=Path, help="write the token JSON here instead of stdout")
     ap.add_argument("--contrast", action="append", default=[], metavar="FG:BG[:MIN]")
+    ap.add_argument("--theme", help=f"export and check only this theme ({DEFAULT!r} for the values outside any theme)")
     args = ap.parse_args(argv)
 
-    tokens: dict[str, str] = {}
+    texts = []
     for path in args.css:
         if not path.is_file():
             print(f"not found: {path}", file=sys.stderr)
             return 2
-        for name, value in parse_css(path.read_text(encoding="utf-8", errors="replace")).items():
-            tokens.setdefault(name, value)
+        texts.append(path.read_text(encoding="utf-8", errors="replace"))
+
+    layers = parse_layers(texts)
+    if args.theme:
+        if args.theme not in layers:
+            print(f"no theme {args.theme!r}; found: {', '.join(layers)}", file=sys.stderr)
+            return 2
+        layers = {args.theme: layers[args.theme]}
+    tokens = flatten(layers)
+    if len(layers) > 1 and (args.output or not args.contrast):
+        others = ", ".join(theme for theme in layers if theme != DEFAULT)
+        print(f"exported the {DEFAULT} values; use --theme for: {others}", file=sys.stderr)
 
     tree, skipped = build(tokens)
     payload = json.dumps(tree, indent=2) + "\n"
@@ -274,9 +398,9 @@ def main(argv: list[str] | None = None) -> int:
     if skipped:
         print("skipped (no DTCG type): " + ", ".join(skipped), file=sys.stderr)
 
-    results, problems = check_pairs(args.contrast, tokens)
+    results, problems = check_themes(args.contrast, layers)
     for r in results:
-        print(f"{'pass' if r['pass'] else 'FAIL'} {r['pair']} {r['ratio']}:1 (min {r['min']:g}:1)")
+        print(f"{'pass' if r['pass'] else 'FAIL'} {r['pair']} {r['ratio']}:1 (min {r['min']:g}:1)" + (f" [{r['theme']}]" if len(layers) > 1 else ""))
     for p in problems:
         print(f"error {p}", file=sys.stderr)
     return 1 if problems or any(not r["pass"] for r in results) else 0

@@ -1,12 +1,12 @@
 # Validation
 
-What was run, on what, and what it showed. Checked 2026-12-14 against the upstream commits in `sources.lock.json`.
+What was run, on what, and what it showed. Checked 2026-12-14 against the upstream commits in `sources.lock.json`; theme support in `tokens_to_dtcg.py` was added and checked 2026-12-29.
 
 ## Automated
 
 | Check | Command | Result |
 |---|---|---|
-| Unit tests for the three scripts | `python3 -m unittest discover -s tests` | 31 tests pass |
+| Unit tests for the three scripts | `python3 -m unittest discover -s tests` | 44 tests pass |
 | Pack consistency (frontmatter, links, word budgets, lock file, README numbers, marketplace) | `python3 scripts/validate_pack.py` | passes |
 
 CI runs both on Python 3.10 and 3.13.
@@ -45,7 +45,8 @@ The second runs raised three unclear points, all fixed afterwards: R02 now names
 
 - `rulings_lint.py` on a Next.js application's `src` folder: 25 findings, among them tracking tighter than -0.04em and two long loop animations.
 - `rulings_lint.py --surface marketing` on taste-skill's `system.css`: reports the reduced-motion block as a note.
-- `tokens_to_dtcg.py` on taste-skill's `system.css`: 86 tokens written, 8 listed as having no token type.
+- `tokens_to_dtcg.py` on taste-skill's `system.css`: 84 tokens written, 8 listed as having no token type. The first version wrote 86; the two extra came from `html[data-radius] .card`, a component, not the root.
+- `tokens_to_dtcg.py --contrast` on shadcn/ui's `apps/v4/app/globals.css` (commit `00d00f6`), five pairs: the first version checked the light values only. Now the `.dark` block is checked too, and `destructive-foreground:destructive` shows 4.35:1 in the default theme and 1.65:1 in dark. This compares two token values; it does not show where the page uses them together.
 - `doctor.py` on a machine with none of the three packs: lists all three as missing with their install commands, exit code 1.
 
 ## Scope notes
@@ -53,6 +54,8 @@ The second runs raised three unclear points, all fixed afterwards: R02 now names
 - Each agent scenario was run once per arm; the figures describe those runs.
 - `rulings_lint.py` works line by line. A looping animation whose `infinite` keyword sits on a different line from its duration is reported as a long duration; add `conductor-ignore: long-duration` on that line.
 - `doctor.py` recognises a pack by its skill folder name under the usual skill and plugin folders.
-- `tokens_to_dtcg.py` reads `:root`, `html` and `[data-theme]` blocks and takes the first definition of each name; convert each theme file separately. Contrast needs opaque colours.
+- `tokens_to_dtcg.py` reads `:root` and `html` blocks and the theme blocks `[data-theme=NAME]`, `.dark`, `.light` and `@media (prefers-color-scheme: ...)`. Other theme attributes and class names are not recognised as themes.
+- Within one theme the later declaration wins; selector specificity and `!important` are not weighed. Values behind another condition (a width query, `@supports`, a second attribute) only fill names the theme lacks, so a high-contrast variant is not checked.
+- Contrast needs opaque colours and does not read `light-dark()` or `color-mix()`; such a pair is reported as an error, not passed.
 - The gap skills state design rules from general practice; they were exercised in scenario B and not measured against shipped games or dashboards.
 - Rulings describe the upstream packs at the pinned commits.
