@@ -251,5 +251,97 @@ class Tokens(unittest.TestCase):
             self.assertIn("color", json.loads(out.read_text(encoding="utf-8")))
 
 
+class Themes(unittest.TestCase):
+    def ratios(self, css: str, pair: str = "ink:ground") -> dict[str, bool]:
+        results, problems = dtcg.check_themes([pair], dtcg.parse_layers([css]))
+        self.assertEqual(problems, [])
+        return {r["theme"]: r["pass"] for r in results}
+
+    def run_cli(self, css: str, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.css"
+            path.write_text(css, encoding="utf-8")
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = dtcg.main([str(path), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dark_theme_in_the_same_file_is_checked(self):
+        for selector in ('[data-theme="dark"]', "[data-theme=dark]", ":root[data-theme='dark']", ".dark", "html.dark", "body.dark", ":where(.dark)"):
+            with self.subTest(selector):
+                css = ":root{--ink:#111;--ground:#fff}" + selector + "{--ink:#333;--ground:#111}"
+                self.assertEqual(self.ratios(css), {"default": True, "dark": False})
+
+    def test_dark_media_block_is_a_theme_wherever_it_sits(self):
+        dark = "@media (prefers-color-scheme: dark){:root:not([data-theme=light]){--ink:#eee;--ground:#111}}"
+        light = ":root{--ink:#999;--ground:#fff}"
+        for css in (dark + light, light + dark):
+            self.assertEqual(self.ratios(css), {"default": False, "@media dark": True})
+
+    def test_theme_inherits_what_it_does_not_change(self):
+        css = ":root{--p:#111;--ink:var(--p);--ground:#fff}.dark{--ground:#222}.light{--p:#000}"
+        self.assertEqual(self.ratios(css), {"default": True, "dark": False, "light": True})
+
+    def test_named_theme_inside_a_dark_media_block(self):
+        css = (":root{--ink:#111;--ground:#fff}[data-theme=auto]{--ink:#222}"
+               "@media (prefers-color-scheme: dark){[data-theme=auto]{--ground:#111}}")
+        self.assertEqual(self.ratios(css), {"default": True, "auto": True, "auto @media dark": False})
+
+    def test_selector_list_and_nesting(self):
+        listed = ":root,[data-theme=light]{--ink:#111;--ground:#fff}"
+        self.assertEqual(self.ratios(listed), {"default": True, "light": True})
+        nested = ":root{--ink:#111;--ground:#fff;&.dark{--ground:#222}@media (prefers-color-scheme:dark){--ground:#333}}"
+        self.assertEqual(self.ratios(nested), {"default": True, "dark": False, "@media dark": False})
+        layered = "@layer base{:root{--ink:#111;--ground:#fff}.dark{--ground:#222}}"
+        self.assertEqual(self.ratios(layered), {"default": True, "dark": False})
+
+    def test_component_scope_inside_a_theme_is_not_the_theme(self):
+        css = ":root{--ink:#111;--ground:#fff}[data-theme=dark] .card{--ground:#111}.dark .card{--ground:#111}"
+        self.assertEqual(self.ratios(css), {"default": True})
+
+    def test_conditional_values_only_fill_gaps(self):
+        css = ("@media (min-width:600px){:root{--ink:#eee;--gap:8px}}:root[data-density=compact]{--ink:#eee}"
+               ":root{--ink:#111;--ground:#fff}")
+        self.assertEqual(self.ratios(css), {"default": True})
+        self.assertEqual(dtcg.parse_css(css)["--gap"], "8px")
+        layers = dtcg.parse_layers([css + ".dark{--ink:#eee}"])
+        self.assertEqual(layers["dark"]["--gap"], "8px")
+
+    def test_later_declaration_wins_within_a_theme(self):
+        self.assertEqual(self.ratios(":root{--ink:#eee;--ink:#111;--ground:#fff}"), {"default": True})
+
+    def test_pair_defined_only_in_themes(self):
+        css = ":root{--gap:4px}[data-theme=light]{--ink:#111;--ground:#fff}[data-theme=dark]{--ink:#333;--ground:#111}"
+        self.assertEqual(self.ratios(css), {"light": True, "dark": False})
+
+    def test_pair_missing_from_one_theme_is_a_problem(self):
+        css = "[data-theme=light]{--ink:#111;--ground:#fff}[data-theme=dark]{--ground:#111}"
+        _, problems = dtcg.check_themes(["ink:ground"], dtcg.parse_layers([css]))
+        self.assertEqual(problems, ["ink:ground: --ink is not a colour token [dark]"])
+
+    def test_unknown_name_is_reported_once(self):
+        css = ":root{--ink:#111}.dark{--ink:#eee}"
+        _, problems = dtcg.check_themes(["ink:nope"], dtcg.parse_layers([css]))
+        self.assertEqual(problems, ["ink:nope: --nope is not a colour token"])
+
+    def test_cli_names_the_theme_and_fails(self):
+        css = ":root{--ink:#111;--ground:#fff}.dark{--ink:#333;--ground:#111}"
+        code, out, _ = self.run_cli(css, "--contrast", "ink:ground")
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split()[0] for line in out.splitlines()], ["pass", "FAIL"])
+        self.assertTrue(out.splitlines()[1].endswith("[dark]"))
+        self.assertEqual(self.run_cli(css, "--contrast", "ink:ground", "--theme", "default")[0], 0)
+
+    def test_cli_exports_one_theme(self):
+        css = ":root{--ink:#111;--gap:4px}.dark{--ink:#eee}"
+        _, out, err = self.run_cli(css)
+        self.assertEqual(json.loads(out)["ink"]["$value"]["hex"], "#111111")
+        self.assertIn("dark", err)
+        _, out, _ = self.run_cli(css, "--theme", "dark")
+        self.assertEqual(json.loads(out)["ink"]["$value"]["hex"], "#eeeeee")
+        self.assertIn("gap", json.loads(out))
+        self.assertEqual(self.run_cli(css, "--theme", "sepia")[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

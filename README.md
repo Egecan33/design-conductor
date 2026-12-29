@@ -49,9 +49,10 @@ python3 skills/design-conductor/scripts/doctor.py
 # check code against the machine-checkable rulings
 python3 skills/design-conductor/scripts/rulings_lint.py src --surface product
 
-# CSS custom properties to a Design Tokens (DTCG) file, plus contrast pairs
+# CSS custom properties to a Design Tokens (DTCG) file, plus contrast pairs in every theme
 python3 skills/design-token-bridge/scripts/tokens_to_dtcg.py tokens.css -o tokens.json
 python3 skills/design-token-bridge/scripts/tokens_to_dtcg.py tokens.css --contrast color-ink:color-ground:7
+python3 skills/design-token-bridge/scripts/tokens_to_dtcg.py tokens.css --theme dark -o tokens.dark.json
 ```
 
 `rulings_lint.py` prints `file:line severity rule [ruling] message`:

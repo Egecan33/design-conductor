@@ -32,7 +32,7 @@ Name by role, not by value: `--color-ink`, not `--gray-900`. A role survives a r
 python3 scripts/tokens_to_dtcg.py src/styles/tokens.css -o tokens.json
 ```
 
-The output follows the Design Tokens Community Group format: `$type` and `$value`, colours as sRGB components with a hex, dimensions and durations as value plus unit, `cubicBezier` as four numbers, `var(--x)` as an alias. Hex, `rgb()`, `hsl()` and `oklch()` are read. Names nest on dashes: `--color-ink` becomes `color.ink`. Values with no token type (shadows, `calc()`, `clamp()`) are listed on stderr and left out.
+The output follows the Design Tokens Community Group format: `$type` and `$value`, colours as sRGB components with a hex, dimensions and durations as value plus unit, `cubicBezier` as four numbers, `var(--x)` as an alias. Hex, `rgb()`, `hsl()` and `oklch()` are read. Names nest on dashes: `--color-ink` becomes `color.ink`. Values with no token type (shadows, `calc()`, `clamp()`) are listed on stderr and left out. The export holds the default values; run it again with `--theme dark -o tokens.dark.json` for each theme.
 
 5. **Check contrast** on the pairs that carry text:
 
@@ -43,7 +43,14 @@ python3 scripts/tokens_to_dtcg.py src/styles/tokens.css \
   --contrast color-accent:color-ground:3
 ```
 
-Each line prints `pass` or `FAIL` with the ratio; the exit code is 1 if any pair is under its minimum. Minimums come from ruling R13: 4.5 for text, 7 for ink on a marketing page, 3 for large text and non-text marks. Check every theme file separately.
+Each line prints `pass` or `FAIL` with the ratio; the exit code is 1 if any pair is under its minimum. Minimums come from ruling R13: 4.5 for text, 7 for ink on a marketing page, 3 for large text and non-text marks. Every theme in the file is checked and named at the end of its line:
+
+```
+pass color-ink:color-ground 18.88:1 (min 4.5:1) [default]
+FAIL color-ink:color-ground 1.49:1 (min 4.5:1) [dark]
+```
+
+A theme is a `[data-theme=NAME]`, `.dark` or `.light` block, or `@media (prefers-color-scheme: ...)` (named `@media dark`). It inherits every default value it does not change. `--theme dark` limits the check to one theme.
 
 ## Rules
 
